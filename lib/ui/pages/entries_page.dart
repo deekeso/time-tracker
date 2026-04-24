@@ -3,7 +3,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:intl/intl.dart';
 
 import '../../blocs/entries_bloc.dart';
-import '../../data/database.dart';
+import '../../data/models.dart';
 import '../../data/repository.dart';
 import '../widgets/entry_tile.dart';
 import 'entry_form_page.dart';

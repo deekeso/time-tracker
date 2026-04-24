@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
-import '../../data/database.dart';
+import '../../data/models.dart';
 
 /// Formats minutes-since-midnight as `HH:mm`.
 String formatMinutes(int m) {

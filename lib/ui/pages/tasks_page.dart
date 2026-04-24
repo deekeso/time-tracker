@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import '../../data/database.dart';
+import '../../data/models.dart';
 import '../../data/repository.dart';
 
 class TasksPage extends StatelessWidget {

@@ -8,9 +8,6 @@ plugins {
 android {
     namespace = "com.workbench.time_tracker"
     compileSdk = flutter.compileSdkVersion
-    // Pin to the locally installed NDK to avoid re-downloading on every machine.
-    // Bump this if a plugin demands a newer NDK.
-    ndkVersion = "27.0.12077973"
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

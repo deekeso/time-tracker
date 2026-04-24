@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
-import '../../data/database.dart';
+import '../../data/models.dart';
 import '../../data/repository.dart';
 
 class EntryFormPage extends StatefulWidget {

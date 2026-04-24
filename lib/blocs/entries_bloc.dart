@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
-import '../data/database.dart';
+import '../data/models.dart';
 import '../data/repository.dart';
 
 // ---- Events ----------------------------------------------------------------

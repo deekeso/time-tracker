@@ -10,9 +10,6 @@ flutter clean >/dev/null
 echo "▸ flutter pub get"
 flutter pub get >/dev/null
 
-echo "▸ build_runner (drift codegen)"
-dart run build_runner build --delete-conflicting-outputs
-
 echo "▸ flutter build apk --release"
 flutter build apk --release
 
