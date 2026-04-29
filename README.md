@@ -1,144 +1,83 @@
 # Time Tracker — Workbench Demo
 
-A small timesheet app: log time spent by predefined **People** on predefined
-**Tasks**, persisted in a local **Postgres** database.
+Offline-first timesheet: **SQLite (Drift)** on device, with a **manual “Sync
+to Postgres”** action that pushes dirty rows to your central database when
+the network is available.
 
 ## Stack
 
-| Concern          | Choice                                       |
-| ---------------- | -------------------------------------------- |
-| Language         | Dart 3.11 / Flutter 3.41 (Material 3)        |
-| Database         | **PostgreSQL** via `package:postgres` (pure Dart) |
-| State management | **flutter_bloc** + **provider**              |
-| Targets          | Android, iOS, macOS / desktop                |
+| Concern          | Choice                                      |
+| ---------------- | ------------------------------------------- |
+| Local DB         | **SQLite** via **Drift** + `drift_flutter`  |
+| Remote DB        | **PostgreSQL** via `package:postgres` (on demand only) |
+| State management | **flutter_bloc** + **provider**             |
+| Targets          | Android, iOS, desktop (web disabled here)   |
 
-> Web is not supported by design — `package:postgres` needs raw TCP sockets,
-> which browsers don't allow. The app shows an explanatory screen on web.
-
-## Architecture
+## Architecture (short)
 
 ```
-lib/
-├── data/
-│   ├── models.dart         # plain Dart Person / Task / TimeEntry
-│   ├── db_config.dart      # connection settings + platform host helper
-│   └── repository.dart     # TimesheetRepository (Postgres)
-├── blocs/
-│   └── entries_bloc.dart   # reactive list + filter events
-├── ui/
-│   ├── pages/              # entries, people, tasks, entry form
-│   └── widgets/            # entry tile
-└── main.dart               # MultiProvider + BlocProvider wiring
+lib/data/local/database.dart   # Drift schema + seed (People, Tasks, TimeEntries)
+lib/data/repository.dart       # All UI reads/writes go here (local only)
+lib/data/remote_sync.dart      # Push pending rows → Postgres (no UI import)
+lib/blocs/entries_bloc.dart    # Reactive list + filters (Drift watch stream)
+lib/blocs/sync_cubit.dart      # Busy / error / last count for sync button
 ```
 
-- The repository is the **only** place that knows about Postgres. Models are
-  driver-agnostic, so swapping to a REST API or SQLite later only touches one
-  file.
-- **`EntriesBloc`** subscribes to `repository.watchEntries(...)`, which
-  re-emits after every write via a broadcast `StreamController`.
-- The form is a single `StatefulWidget` with `Form` validation — the right
-  tool for a one-screen flow.
+- **Offline:** every create / edit / delete touches SQLite only. Rows carry
+  `pending_sync` and `remote_id` (server PK after first successful push).
+- **Sync:** the cloud icon opens a **short-lived** TCP connection to Postgres,
+  `INSERT … RETURNING id` for new rows, `UPDATE` for edits that already have a
+  `remote_id`, then clears `pending_sync` locally.
+- **Provider** wires `AppDatabase` → `TimesheetRepository`. **Bloc/Cubit**
+  owns list filters (`EntriesBloc`) and sync UI state (`SyncCubit`).
 
-## Database
+## One-time Postgres setup
 
-Connection defaults match the brief:
-
-| Setting    | Value             |
-| ---------- | ----------------- |
-| Host       | `localhost` (auto-rewritten to `10.0.2.2` on Android emulator) |
-| Port       | `5432`            |
-| Database   | `time_tracker_db` |
-| Schema     | `time_tracker`    |
-| Username   | `admin`           |
-| Password   | `postgresql`      |
-
-Override at build time with dart-defines:
+Same schema + seed as before (needed so `person_id` / `task_id` FKs resolve):
 
 ```bash
-flutter run --dart-define=PG_HOST=192.168.1.50 --dart-define=PG_PASS=secret
-```
-
-### One-time setup
-
-```bash
-# Creates the time_tracker schema + people / tasks / time_entries tables
-# and seeds reference data. Idempotent. Use --reset to rebuild.
 dart run tool/db_sync_postgres.dart
 ```
 
-Verify in `psql`:
-
-```bash
-psql -h localhost -U admin -d time_tracker_db -c "\dt time_tracker.*"
-```
+Defaults: `localhost:5432`, DB `time_tracker_db`, schema `time_tracker`,
+user `admin`, password `postgresql`. Override with `PGHOST`, `PGDATABASE`, etc.
 
 ## Running
 
-### Android emulator
-
 ```bash
-flutter run -d emulator-5554
-```
-
-The app reaches your host's Postgres at `10.0.2.2:5432` automatically. The
-manifest declares `INTERNET` and a `network_security_config.xml` that permits
-cleartext to `10.0.2.2` / `localhost` (development only).
-
-### iOS simulator
-
-```bash
-open -a Simulator
+flutter pub get
+dart run build_runner build --delete-conflicting-outputs   # after schema edits
 flutter run
 ```
 
-`Info.plist` enables `NSAllowsLocalNetworking` so the simulator can reach
-`localhost:5432` without TLS.
+**Android emulator → host Postgres:** the app uses `10.0.2.2` automatically
+(`DbConfig.defaultHost`). Cleartext + `INTERNET` are enabled for dev only.
 
-### Build a release APK
+**Override host** (e.g. physical device on Wi‑Fi):
 
 ```bash
-./scripts/build_apk.sh
-# → build-output/time_tracker.apk
+flutter run --dart-define=PG_HOST=192.168.1.10
 ```
 
-## Functional coverage
+## UX
 
-- ✅ Read-only **People** & **Tasks** lists (pre-filled).
-- ✅ **Time Entries** with full CRUD via a validated form.
-- ✅ Field validation: required Person, required Task, end-time after
-  start-time.
-- ✅ Filtering of entries by **date** and/or **person** (server-side).
-- ✅ All persistence in Postgres, queries flow through the repository.
+- **Entries tab:** cloud-upload icon = **Sync to Postgres** (shows a spinner
+  while running, snackbar with result).
+- Unsynced rows show an orange **cloud-off** icon in the list.
 
-## Assumptions & decisions
+## Assumptions
 
-1. **Brief says “SQLite” *and* “use this Postgres connection”.** Those are
-   contradictory. The candidate brief explicitly provided Postgres
-   credentials and the user later asked to "connect it to this database", so
-   the runtime data store is Postgres. The previous SQLite/Drift
-   implementation has been removed; this also drops the native NDK
-   dependency, making Android builds significantly faster.
-2. **Time storage.** Start/end times are stored as `int` minutes since
-   midnight (0–1440), with a separate `DATE` column. CHECK constraints in
-   Postgres enforce a valid range and `end > start`.
-3. **Reference data is read-only.** People & Tasks are seeded by
-   `tool/db_sync_postgres.dart`; the UI does not expose mutation controls.
-4. **Reactivity.** Postgres has no built-in "watch query" primitive (Drift's
-   strong suit), so the repository owns a broadcast `StreamController` that
-   ticks after each write. For higher-load production use this would be
-   replaced with `LISTEN/NOTIFY` or logical replication.
-5. **Platform host rewriting.** `DbConfig.defaultHost()` returns `10.0.2.2`
-   on Android (the emulator's host loopback) and `localhost` everywhere else.
-6. **State management split.**
-   - `provider` injects long-lived dependencies (the `TimesheetRepository`).
-   - `flutter_bloc` drives the only reactive list (entries) — the simplest
-     place where a BLoC adds value.
-   - Form state stays local in a `StatefulWidget` — no need for a BLoC.
+1. **ID alignment.** Local `people` / `tasks` IDs (1…4) must match Postgres
+   after `db_sync_postgres.dart`. If your server has different IDs, add a
+   mapping layer in `RemoteSync` (only place that touches both stores).
+2. **Deletes.** Removing a row locally does **not** delete it on the server
+   (keeps the demo small; extend with tombstones if you need two-way sync).
+3. **Web.** Drift + raw Postgres TCP are not wired for web; the app shows a
+   short message. Production web would use HTTPS to a backend API.
 
-## Tests
+## Tests / APK
 
 ```bash
 flutter test
+./scripts/build_apk.sh
 ```
-
-A small unit test covers the time-formatting helper.

@@ -1,8 +1,5 @@
 import 'package:equatable/equatable.dart';
 
-/// Plain Dart domain models. Decoupled from any DB driver so swapping the
-/// data source (Postgres → REST API → SQLite) only touches the repository.
-
 class Person extends Equatable {
   const Person({required this.id, required this.fullName});
   final int id;
@@ -31,6 +28,8 @@ class TimeEntry extends Equatable {
     required this.startMinutes,
     required this.endMinutes,
     this.notes,
+    this.pendingSync = true,
+    this.remoteId,
   });
 
   final int id;
@@ -40,8 +39,12 @@ class TimeEntry extends Equatable {
   final int startMinutes;
   final int endMinutes;
   final String? notes;
+  /// `true` until successfully pushed to Postgres (or updated there).
+  final bool pendingSync;
+  /// Server-side `time_entries.id` after first successful push.
+  final int? remoteId;
 
   @override
   List<Object?> get props =>
-      [id, personId, taskId, date, startMinutes, endMinutes, notes];
+      [id, personId, taskId, date, startMinutes, endMinutes, notes, pendingSync, remoteId];
 }

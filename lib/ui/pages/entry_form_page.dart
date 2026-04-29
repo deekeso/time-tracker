@@ -78,6 +78,7 @@ class _EntryFormPageState extends State<EntryFormPage> {
           startMinutes: _toMinutes(_start),
           endMinutes: _toMinutes(_end),
           notes: _notesCtrl.text.trim().isEmpty ? null : _notesCtrl.text.trim(),
+          remoteId: widget.entry?.remoteId,
         );
     navigator.pop();
   }

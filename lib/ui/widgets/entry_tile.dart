@@ -30,7 +30,10 @@ class EntryTile extends StatelessWidget {
     final hours = (duration / 60).toStringAsFixed(2);
     return ListTile(
       onTap: onTap,
-      leading: const Icon(Icons.access_time),
+      leading: Icon(
+        entry.pendingSync ? Icons.cloud_off_outlined : Icons.access_time,
+        color: entry.pendingSync ? Colors.orange : null,
+      ),
       title: Text('$personName • $taskName'),
       subtitle: Text(
         '${DateFormat.yMMMd().format(entry.date)}  '
