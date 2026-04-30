@@ -4,13 +4,18 @@ import 'db_config.dart';
 import 'local/database.dart';
 import 'models.dart';
 import 'remote_sync.dart';
+import 'sync_models.dart';
 
 class TimesheetRepository {
   TimesheetRepository(this._db);
 
   final AppDatabase _db;
 
-  Future<int> syncToRemote(DbConfig cfg) => RemoteSync.pushPending(_db, cfg);
+  Future<SyncToRemoteResult> syncToRemote(
+    DbConfig cfg, {
+    void Function(SyncProgressPhase phase)? onProgress,
+  }) =>
+      RemoteSync.syncPending(_db, cfg, onProgress: onProgress);
 
   Future<List<Person>> people() async {
     final rows = await (_db.select(_db.people)

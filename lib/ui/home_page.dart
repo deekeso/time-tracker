@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../blocs/sync_cubit.dart';
+import '../data/sync_models.dart';
 import 'pages/entries_page.dart';
 import 'pages/people_page.dart';
 import 'pages/tasks_page.dart';
@@ -29,11 +30,8 @@ class _HomePageState extends State<HomePage> {
         if (s.error != null) {
           messenger.showSnackBar(SnackBar(content: Text('Sync failed: ${s.error}')));
         } else {
-          final n = s.lastPushed ?? 0;
           messenger.showSnackBar(
-            SnackBar(
-              content: Text(n == 0 ? 'Nothing to sync.' : 'Synced $n entr${n == 1 ? 'y' : 'ies'} to Postgres.'),
-            ),
+            SnackBar(content: Text(s.successMessage ?? 'Sync finished.')),
           );
         }
       },
@@ -43,15 +41,26 @@ class _HomePageState extends State<HomePage> {
           actions: [
             if (_index == 0)
               BlocBuilder<SyncCubit, SyncState>(
-                buildWhen: (a, b) => a.busy != b.busy,
+                buildWhen: (a, b) => a.busy != b.busy || a.phase != b.phase,
                 builder: (context, s) {
                   if (s.busy) {
-                    return const Padding(
-                      padding: EdgeInsets.all(14),
-                      child: SizedBox(
-                        width: 22,
-                        height: 22,
-                        child: CircularProgressIndicator(strokeWidth: 2),
+                    final label = switch (s.phase) {
+                      SyncProgressPhase.syncing => 'Uploading…',
+                      _ => 'Connecting…',
+                    };
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const SizedBox(
+                            width: 22,
+                            height: 22,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                          const SizedBox(width: 10),
+                          Text(label, style: Theme.of(context).textTheme.bodySmall),
+                        ],
                       ),
                     );
                   }

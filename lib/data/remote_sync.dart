@@ -3,22 +3,39 @@ import 'package:postgres/postgres.dart';
 
 import 'db_config.dart';
 import 'local/database.dart';
+import 'sync_models.dart';
 
-/// Pushes dirty local rows to Postgres. Opens a short-lived TCP connection
-/// only while syncing — the app stays usable offline the rest of the time.
+/// Pushes dirty local rows to Postgres. Flow: **open TCP** → **verify DB +
+/// `time_entries` in schema** → **upload pending SQLite rows** → close.
 class RemoteSync {
-  static Future<int> pushPending(AppDatabase db, DbConfig cfg) async {
-    final rows = await (db.select(db.timeEntries)
-          ..where((t) => t.pendingSync.equals(true)))
-        .get();
-    if (rows.isEmpty) return 0;
-
+  /// Connects to Postgres, validates [cfg.schema], then uploads pending rows.
+  static Future<SyncToRemoteResult> syncPending(
+    AppDatabase db,
+    DbConfig cfg, {
+    void Function(SyncProgressPhase phase)? onProgress,
+  }) async {
+    onProgress?.call(SyncProgressPhase.connecting);
+    final endpoint = await cfg.resolveEndpoint();
     final conn = await Connection.open(
-      cfg.endpoint,
-      settings: const ConnectionSettings(sslMode: SslMode.disable),
+      endpoint,
+      settings: cfg.connectionSettings,
     );
     try {
-      await conn.execute('SET search_path TO "${cfg.schema}";');
+      await _verifyRemoteReady(conn, cfg);
+
+      final rows = await (db.select(db.timeEntries)
+            ..where((t) => t.pendingSync.equals(true)))
+          .get();
+      if (rows.isEmpty) {
+        return SyncToRemoteResult(
+          entriesPushed: 0,
+          message: 'Connected to ${hostSummary(cfg)}. '
+              'No pending entries to upload.',
+        );
+      }
+
+      onProgress?.call(SyncProgressPhase.syncing);
+
       var done = 0;
       for (final r in rows) {
         final day = DateTime(r.date.year, r.date.month, r.date.day);
@@ -69,9 +86,38 @@ class RemoteSync {
         }
         done++;
       }
-      return done;
+
+      return SyncToRemoteResult(
+        entriesPushed: done,
+        message: 'Connected to ${hostSummary(cfg)}. '
+            'Uploaded $done entr${done == 1 ? 'y' : 'ies'} to Postgres.',
+      );
     } finally {
       await conn.close();
+    }
+  }
+
+  static String hostSummary(DbConfig cfg) =>
+      '${cfg.host}:${cfg.port}/${cfg.database} (${cfg.schema})';
+
+  /// Confirms the server accepts the session and expected tables exist.
+  static Future<void> _verifyRemoteReady(Connection conn, DbConfig cfg) async {
+    await conn.execute('SET search_path TO ${cfg.quotedSchemaSql};');
+    await conn.execute('SELECT 1');
+
+    final reg = await conn.execute(
+      "SELECT to_regclass('time_entries') IS NOT NULL AS ok",
+    );
+    final ok = reg.first.first;
+    final hasTable = ok is bool
+        ? ok
+        : (ok is int ? ok != 0 : ok.toString().toLowerCase() == 'true');
+    if (!hasTable) {
+      throw StateError(
+        'Postgres responded but `time_entries` is missing in schema '
+        '"${cfg.schema}". On the machine that hosts Postgres run:\n'
+        'dart run tool/db_sync_postgres.dart',
+      );
     }
   }
 }

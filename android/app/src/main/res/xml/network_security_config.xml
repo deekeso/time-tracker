@@ -1,12 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Allows cleartext (no TLS) connections to the development host machine,
-  reachable from the Android emulator at 10.0.2.2. Production deployments
-  should target a TLS-terminated endpoint and remove this exemption.
+  Postgres sync uses raw TCP without TLS in local/dev. A domain-only allowlist
+  blocked cleartext to LAN IPs (PG_HOST) and prolonged failures. Prefer TLS in
+  production via a backend API instead of direct Postgres from the device.
 -->
 <network-security-config>
-    <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="true">10.0.2.2</domain>
-        <domain includeSubdomains="true">localhost</domain>
-    </domain-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
 </network-security-config>

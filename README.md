@@ -42,6 +42,33 @@ dart run tool/db_sync_postgres.dart
 Defaults: `localhost:5432`, DB `time_tracker_db`, schema `time_tracker`,
 user `admin`, password `postgresql`. Override with `PGHOST`, `PGDATABASE`, etc.
 
+### Why `db_sync_postgres.dart` works but in-app sync times out
+
+`dart run tool/…` executes on **your PC**. It connects to `PGHOST` (often
+`localhost`) over the same machine or LAN that your shell uses. The **Flutter
+app** runs on the **emulator or phone** and opens TCP from that device: the
+path is different (`10.0.2.2`, a LAN IP, or `adb reverse`), Postgres must
+**listen** on an interface that accepts that client (`listen_addresses`,
+`pg_hba.conf`), and **no firewall** may block port `5432`. The log line
+`userfaultfd: … Connection timed out` is from **Android**, not Postgres; the
+underlying problem is still “no TCP session to Postgres from the device.”
+
+### Copy SQLite → Postgres from your PC (same outcome as in-app sync)
+
+When the device cannot reach Postgres, copy the Drift DB file off the device,
+then push pending rows from the PC (uses `PG*` env vars like
+`db_sync_postgres.dart`):
+
+```bash
+dart run tool/sqlite_push_postgres.dart /path/to/time_tracker.sqlite
+```
+
+Ensure `dart run tool/db_sync_postgres.dart` has been run once on that server
+so `time_tracker.time_entries` exists. The tool uploads rows with
+`pending_sync = 1` only; it does **not** modify the SQLite file (clear pending
+in the app after a successful in-app sync, or re-copy the DB if you need a
+fresh snapshot).
+
 ## Running
 
 ```bash
