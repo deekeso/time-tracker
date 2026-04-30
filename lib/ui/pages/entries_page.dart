@@ -3,13 +3,25 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:intl/intl.dart';
 
 import '../../blocs/entries_bloc.dart';
-import '../../data/models.dart';
-import '../../data/repository.dart';
 import '../widgets/entry_tile.dart';
 import 'entry_form_page.dart';
 
 class EntriesPage extends StatelessWidget {
   const EntriesPage({super.key});
+
+  static String _person(EntriesState s, int id) {
+    for (final p in s.people) {
+      if (p.id == id) return p.fullName;
+    }
+    return '—';
+  }
+
+  static String _task(EntriesState s, int id) {
+    for (final t in s.tasks) {
+      if (t.id == id) return t.name;
+    }
+    return '—';
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -23,31 +35,30 @@ class EntriesPage extends StatelessWidget {
               if (state.loading) {
                 return const Center(child: CircularProgressIndicator());
               }
-              if (state.items.isEmpty) {
-                return const Center(child: Text('No time entries yet.'));
+              final err = state.error;
+              if (err != null) {
+                return Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Text(err, textAlign: TextAlign.center),
+                  ),
+                );
               }
-              return FutureBuilder<_LookupMaps>(
-                future: _LookupMaps.load(context.read<TimesheetRepository>()),
-                builder: (_, snap) {
-                  if (!snap.hasData) {
-                    return const Center(child: CircularProgressIndicator());
-                  }
-                  return ListView.separated(
-                    itemCount: state.items.length,
-                    separatorBuilder: (_, _) => const Divider(height: 0),
-                    itemBuilder: (_, i) {
-                      final entry = state.items[i];
-                      return EntryTile(
-                        entry: entry,
-                        personName: snap.data!.people[entry.personId] ?? '—',
-                        taskName: snap.data!.tasks[entry.taskId] ?? '—',
-                        onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => EntryFormPage(entry: entry),
-                          ),
-                        ),
-                      );
-                    },
+              if (state.items.isEmpty) {
+                return const Center(child: Text('No data entries.'));
+              }
+              return ListView.separated(
+                itemCount: state.items.length,
+                separatorBuilder: (_, _) => const Divider(height: 0),
+                itemBuilder: (_, i) {
+                  final e = state.items[i];
+                  return EntryTile(
+                    entry: e,
+                    personName: _person(state, e.personId),
+                    taskName: _task(state, e.taskId),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => EntryFormPage(entry: e)),
+                    ),
                   );
                 },
               );
@@ -66,7 +77,10 @@ class _FilterBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final bloc = context.read<EntriesBloc>();
     return BlocBuilder<EntriesBloc, EntriesState>(
-      buildWhen: (a, b) => a.date != b.date || a.personId != b.personId,
+      buildWhen: (a, b) =>
+          a.date != b.date ||
+          a.personId != b.personId ||
+          a.people.length != b.people.length,
       builder: (context, state) {
         return Padding(
           padding: const EdgeInsets.all(8),
@@ -75,9 +89,10 @@ class _FilterBar extends StatelessWidget {
               Expanded(
                 child: OutlinedButton.icon(
                   icon: const Icon(Icons.calendar_today, size: 18),
-                  label: Text(state.date == null
-                      ? 'Any date'
-                      : DateFormat.yMMMd().format(state.date!)),
+                  label: Text(switch (state.date) {
+                    null => 'Any date',
+                    final d => DateFormat.yMMMd().format(d),
+                  }),
                   onPressed: () async {
                     final picked = await showDatePicker(
                       context: context,
@@ -99,8 +114,7 @@ class _FilterBar extends StatelessWidget {
               IconButton(
                 tooltip: 'Clear filters',
                 icon: const Icon(Icons.clear),
-                onPressed: () =>
-                    bloc.add(const EntriesFilterChanged(clear: true)),
+                onPressed: () => bloc.add(const EntriesFilterChanged(clear: true)),
               ),
             ],
           ),
@@ -116,42 +130,32 @@ class _PersonFilter extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<List<Person>>(
-      future: context.read<TimesheetRepository>().people(),
-      builder: (_, snap) {
-        return DropdownButtonFormField<int?>(
-          isExpanded: true,
-          initialValue: state.personId,
-          decoration: const InputDecoration(
-            border: OutlineInputBorder(),
-            isDense: true,
-            labelText: 'Person',
+    if (state.people.isEmpty) {
+      return const InputDecorator(
+        decoration: InputDecoration(
+          border: OutlineInputBorder(),
+          isDense: true,
+          labelText: 'Person',
+        ),
+        child: Text('No people loaded'),
+      );
+    }
+    return DropdownButtonFormField<int?>(
+      isExpanded: true,
+      value: state.personIdForDropdown, // ignore: deprecated_member_use
+      decoration: const InputDecoration(
+        border: OutlineInputBorder(),
+        isDense: true,
+        labelText: 'Person',
+      ),
+      items: [
+        const DropdownMenuItem<int?>(value: null, child: Text('Anyone')),
+        for (final p in state.people)
+          DropdownMenuItem<int?>(value: p.id, child: Text(p.fullName)),
+      ],
+      onChanged: (v) => context.read<EntriesBloc>().add(
+            EntriesFilterChanged(date: state.date, personId: v),
           ),
-          items: [
-            const DropdownMenuItem<int?>(value: null, child: Text('Anyone')),
-            for (final p in snap.data ?? const <Person>[])
-              DropdownMenuItem<int?>(value: p.id, child: Text(p.fullName)),
-          ],
-          onChanged: (v) => context.read<EntriesBloc>().add(
-                EntriesFilterChanged(date: state.date, personId: v),
-              ),
-        );
-      },
-    );
-  }
-}
-
-class _LookupMaps {
-  _LookupMaps(this.people, this.tasks);
-  final Map<int, String> people;
-  final Map<int, String> tasks;
-
-  static Future<_LookupMaps> load(TimesheetRepository repo) async {
-    final p = await repo.people();
-    final t = await repo.tasks();
-    return _LookupMaps(
-      {for (final x in p) x.id: x.fullName},
-      {for (final x in t) x.id: x.name},
     );
   }
 }

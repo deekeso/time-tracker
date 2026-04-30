@@ -24,7 +24,15 @@ class _EntryFormPageState extends State<EntryFormPage> {
   late TimeOfDay _start;
   late TimeOfDay _end;
 
-  bool get _isEditing => widget.entry != null;
+  ({List<Person> people, List<Task> tasks})? _catalog;
+  Object? _loadError;
+
+  bool get _editing => widget.entry != null;
+
+  static int? _align(int? id, Iterable<int> ids) {
+    if (id == null) return null;
+    return ids.contains(id) ? id : null;
+  }
 
   @override
   void initState() {
@@ -40,6 +48,24 @@ class _EntryFormPageState extends State<EntryFormPage> {
         ? const TimeOfDay(hour: 17, minute: 0)
         : TimeOfDay(hour: e.endMinutes ~/ 60, minute: e.endMinutes % 60);
     _notesCtrl.text = e?.notes ?? '';
+    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+  }
+
+  Future<void> _load() async {
+    if (!mounted) return;
+    final repo = context.read<TimesheetRepository>();
+    try {
+      final people = await repo.people();
+      final tasks = await repo.tasks();
+      if (!mounted) return;
+      setState(() {
+        _catalog = (people: people, tasks: tasks);
+        _personId = _align(_personId, people.map((p) => p.id));
+        _taskId = _align(_taskId, tasks.map((t) => t.id));
+      });
+    } catch (e) {
+      if (mounted) setState(() => _loadError = e);
+    }
   }
 
   @override
@@ -48,43 +74,58 @@ class _EntryFormPageState extends State<EntryFormPage> {
     super.dispose();
   }
 
-  int _toMinutes(TimeOfDay t) => t.hour * 60 + t.minute;
+  int _toMin(TimeOfDay t) => t.hour * 60 + t.minute;
 
-  Future<void> _pickTime({required bool isStart}) async {
-    final picked = await showTimePicker(
+  Future<void> _pickTime({required bool start}) async {
+    final t = await showTimePicker(
       context: context,
-      initialTime: isStart ? _start : _end,
+      initialTime: start ? _start : _end,
     );
-    if (picked != null) {
-      setState(() => isStart ? _start = picked : _end = picked);
-    }
+    if (t != null) setState(() => start ? _start = t : _end = t);
   }
 
   Future<void> _save() async {
-    if (!_formKey.currentState!.validate()) return;
-    if (_toMinutes(_end) <= _toMinutes(_start)) {
+    final form = _formKey.currentState;
+    if (form == null || !form.validate()) return;
+    if (_toMin(_end) <= _toMin(_start)) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('End time must be after start time.')),
       );
       return;
     }
-
-    final navigator = Navigator.of(context);
-    await context.read<TimesheetRepository>().save(
-          id: widget.entry?.id,
-          personId: _personId!,
-          taskId: _taskId!,
-          date: _date,
-          startMinutes: _toMinutes(_start),
-          endMinutes: _toMinutes(_end),
-          notes: _notesCtrl.text.trim().isEmpty ? null : _notesCtrl.text.trim(),
-          remoteId: widget.entry?.remoteId,
+    final pid = _personId;
+    final tid = _taskId;
+    if (pid == null || tid == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Select a person and a task.')),
+      );
+      return;
+    }
+    final nav = Navigator.of(context);
+    try {
+      await context.read<TimesheetRepository>().save(
+            id: widget.entry?.id,
+            personId: pid,
+            taskId: tid,
+            date: _date,
+            startMinutes: _toMin(_start),
+            endMinutes: _toMin(_end),
+            notes: _notesCtrl.text.trim().isEmpty ? null : _notesCtrl.text.trim(),
+            remoteId: widget.entry?.remoteId,
+          );
+      if (mounted) nav.pop();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Save failed: $e')),
         );
-    navigator.pop();
+      }
+    }
   }
 
   Future<void> _delete() async {
-    if (widget.entry == null) return;
+    final id = widget.entry?.id;
+    if (id == null) return;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -97,19 +138,43 @@ class _EntryFormPageState extends State<EntryFormPage> {
       ),
     );
     if (ok != true || !mounted) return;
-    final navigator = Navigator.of(context);
-    await context.read<TimesheetRepository>().delete(widget.entry!.id);
-    navigator.pop();
+    final nav = Navigator.of(context);
+    try {
+      await context.read<TimesheetRepository>().delete(id);
+      if (mounted) nav.pop();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Delete failed: $e')),
+        );
+      }
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final repo = context.read<TimesheetRepository>();
+    final err = _loadError;
+    if (err != null) {
+      return Scaffold(
+        appBar: AppBar(title: Text(_editing ? 'Edit entry' : 'New entry')),
+        body: Center(child: Text('$err')),
+      );
+    }
+    final cat = _catalog;
+    if (cat == null) {
+      return Scaffold(
+        appBar: AppBar(title: Text(_editing ? 'Edit entry' : 'New entry')),
+        body: const Center(child: CircularProgressIndicator()),
+      );
+    }
+    final people = cat.people;
+    final tasks = cat.tasks;
+
     return Scaffold(
       appBar: AppBar(
-        title: Text(_isEditing ? 'Edit entry' : 'New entry'),
+        title: Text(_editing ? 'Edit entry' : 'New entry'),
         actions: [
-          if (_isEditing)
+          if (_editing)
             IconButton(
               tooltip: 'Delete',
               icon: const Icon(Icons.delete_outline),
@@ -117,101 +182,110 @@ class _EntryFormPageState extends State<EntryFormPage> {
             ),
         ],
       ),
-      body: FutureBuilder<({List<Person> people, List<Task> tasks})>(
-        future: (() async =>
-            (people: await repo.people(), tasks: await repo.tasks()))(),
-        builder: (_, snap) {
-          if (!snap.hasData) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          final people = snap.data!.people;
-          final tasks = snap.data!.tasks;
-          return Form(
-            key: _formKey,
-            child: ListView(
-              padding: const EdgeInsets.all(16),
+      body: Form(
+        key: _formKey,
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            if (people.isEmpty)
+              const InputDecorator(
+                decoration: InputDecoration(
+                  labelText: 'Person',
+                  border: OutlineInputBorder(),
+                ),
+                child: Text('No people in database.'),
+              )
+            else
+              DropdownButtonFormField<int>(
+                value: _personId, // ignore: deprecated_member_use
+                hint: const Text('Select person'),
+                decoration: const InputDecoration(
+                  labelText: 'Person',
+                  border: OutlineInputBorder(),
+                ),
+                items: [
+                  for (final p in people)
+                    DropdownMenuItem(value: p.id, child: Text(p.fullName)),
+                ],
+                validator: (v) => v == null ? 'Required' : null,
+                onChanged: (v) => setState(() => _personId = v),
+              ),
+            const SizedBox(height: 12),
+            if (tasks.isEmpty)
+              const InputDecorator(
+                decoration: InputDecoration(
+                  labelText: 'Task',
+                  border: OutlineInputBorder(),
+                ),
+                child: Text('No tasks in database.'),
+              )
+            else
+              DropdownButtonFormField<int>(
+                value: _taskId, // ignore: deprecated_member_use
+                hint: const Text('Select task'),
+                decoration: const InputDecoration(
+                  labelText: 'Task',
+                  border: OutlineInputBorder(),
+                ),
+                items: [
+                  for (final t in tasks)
+                    DropdownMenuItem(value: t.id, child: Text(t.name)),
+                ],
+                validator: (v) => v == null ? 'Required' : null,
+                onChanged: (v) => setState(() => _taskId = v),
+              ),
+            const SizedBox(height: 12),
+            _PickerTile(
+              label: 'Date',
+              value: DateFormat.yMMMd().format(_date),
+              icon: Icons.calendar_today,
+              onTap: () async {
+                final d = await showDatePicker(
+                  context: context,
+                  initialDate: _date,
+                  firstDate: DateTime(2020),
+                  lastDate: DateTime(2100),
+                );
+                if (d != null) setState(() => _date = d);
+              },
+            ),
+            Row(
               children: [
-                DropdownButtonFormField<int>(
-                  initialValue: _personId,
-                  decoration: const InputDecoration(
-                    labelText: 'Person',
-                    border: OutlineInputBorder(),
-                  ),
-                  items: people
-                      .map((p) =>
-                          DropdownMenuItem(value: p.id, child: Text(p.fullName)))
-                      .toList(),
-                  validator: (v) => v == null ? 'Required' : null,
-                  onChanged: (v) => setState(() => _personId = v),
-                ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<int>(
-                  initialValue: _taskId,
-                  decoration: const InputDecoration(
-                    labelText: 'Task',
-                    border: OutlineInputBorder(),
-                  ),
-                  items: tasks
-                      .map((t) =>
-                          DropdownMenuItem(value: t.id, child: Text(t.name)))
-                      .toList(),
-                  validator: (v) => v == null ? 'Required' : null,
-                  onChanged: (v) => setState(() => _taskId = v),
-                ),
-                const SizedBox(height: 12),
-                _PickerTile(
-                  label: 'Date',
-                  value: DateFormat.yMMMd().format(_date),
-                  icon: Icons.calendar_today,
-                  onTap: () async {
-                    final picked = await showDatePicker(
-                      context: context,
-                      initialDate: _date,
-                      firstDate: DateTime(2020),
-                      lastDate: DateTime(2100),
-                    );
-                    if (picked != null) setState(() => _date = picked);
-                  },
-                ),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _PickerTile(
-                        label: 'Start',
-                        value: _start.format(context),
-                        icon: Icons.play_arrow,
-                        onTap: () => _pickTime(isStart: true),
-                      ),
-                    ),
-                    Expanded(
-                      child: _PickerTile(
-                        label: 'End',
-                        value: _end.format(context),
-                        icon: Icons.stop,
-                        onTap: () => _pickTime(isStart: false),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                TextFormField(
-                  controller: _notesCtrl,
-                  maxLines: 3,
-                  decoration: const InputDecoration(
-                    labelText: 'Notes (optional)',
-                    border: OutlineInputBorder(),
+                Expanded(
+                  child: _PickerTile(
+                    label: 'Start',
+                    value: _start.format(context),
+                    icon: Icons.play_arrow,
+                    onTap: () => _pickTime(start: true),
                   ),
                 ),
-                const SizedBox(height: 24),
-                FilledButton.icon(
-                  icon: const Icon(Icons.save),
-                  label: Text(_isEditing ? 'Update entry' : 'Save entry'),
-                  onPressed: _save,
+                Expanded(
+                  child: _PickerTile(
+                    label: 'End',
+                    value: _end.format(context),
+                    icon: Icons.stop,
+                    onTap: () => _pickTime(start: false),
+                  ),
                 ),
               ],
             ),
-          );
-        },
+            const SizedBox(height: 12),
+            TextFormField(
+              controller: _notesCtrl,
+              maxLines: 3,
+              decoration: const InputDecoration(
+                labelText: 'Notes (optional)',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 24),
+            FilledButton.icon(
+              icon: const Icon(Icons.save),
+              label: Text(_editing ? 'Update entry' : 'Save entry'),
+              onPressed: (people.isEmpty || tasks.isEmpty) ? null : _save,
+            ),
+          ],
+        ),
       ),
     );
   }
